@@ -1,0 +1,15 @@
+# Sweep instable_seeds — seeds supplémentaires du run instable « tout inconnu » (la seed 0 est
+# dans le sweep instable). Sert à comparer la dispersion entre seeds de la marge α + κ − αβγ et
+# du déterminant ακ à celle de κ et β pris séparément.
+# Données : configs/synth_instable.yaml (mêmes données pour toutes les seeds).
+
+base: configs/pinn_params.yaml
+iterations: 25000
+seeds: [1, 2, 3]
+
+common:
+  data: data/synthetic/synth_instable.npz
+  model.density_net: {width: 64, depth: 4}
+
+runs:
+  - name: tout_inconnu

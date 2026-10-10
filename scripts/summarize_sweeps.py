@@ -131,6 +131,13 @@ def sweep_section(name: str, logs: list[dict]) -> list[str]:
                     f"`{name}/{log['run']}/densite_temps.png`."
                 )
         lines.append("")
+    if name == "instable_seeds":
+        seed0 = [
+            log
+            for log in load_sweep_logs(ROOT / "experiments" / "instable")
+            if log["case"] == "tout_inconnu"
+        ]
+        lines += seed_dispersion(sorted(seed0 + logs, key=lambda log: log["seed"]))
     if name in DEMAND_SWEEPS:
         plot_sweep_demand(logs, ROOT / "experiments" / name / "demande.png")
         lines += [f"Figure : `{name}/demande.png`.", ""]
@@ -190,6 +197,58 @@ def jacobian_table(logs: list[dict]) -> list[str]:
             f"{det:.3f} | {det_true:.3f} | {(det - det_true) / det_true:+.1%} |"
         )
     return [*lines, ""]
+
+
+def seed_dispersion(logs: list[dict]) -> list[str]:
+    """Dispersion entre seeds de κ, β, de la marge α + κ − αβγ et du déterminant ακ.
+
+    Pour chaque grandeur : valeur par seed, moyenne, écart-type entre seeds, écart-type
+    relatif (rapporté à la valeur absolue de la vraie valeur) et biais moyen relatif.
+    Le déterminant ακ étant proportionnel à κ (α connu), sa dispersion relative est celle de κ.
+    """
+    rows: dict[str, tuple[list[float], float]] = {}
+    for log in logs:
+        v = {**log["fixed"], **log["final"]}
+        t = {**log["fixed"], **log["true"]}
+        for label, f in (
+            ("κ", lambda p: p["kappa"]),
+            ("β", lambda p: p["beta"]),
+            ("σ", lambda p: p["sigma"]),
+            (
+                "marge α + κ − αβγ",
+                lambda p: p["alpha"] + p["kappa"] - p["alpha"] * p["beta"] * p["gamma"],
+            ),
+            ("déterminant ακ", lambda p: p["alpha"] * p["kappa"]),
+        ):
+            rows.setdefault(label, ([], f(t)))[0].append(f(v))
+    seeds = [log["seed"] for log in logs]
+    header = ["grandeur", "vraie", *(f"seed {s}" for s in seeds), "moyenne", "écart-type"]
+    header += ["écart-type relatif", "biais moyen"]
+    lines = [
+        f"Dispersion entre seeds (n = {len(logs)}, mêmes données, seule la graine de "
+        "l'entraînement change) :",
+        "",
+        "| " + " | ".join(header) + " |",
+        "|" + "---|" * len(header),
+    ]
+    for label, (values, true) in rows.items():
+        mean, std = np.mean(values), np.std(values, ddof=1)
+        lines.append(
+            f"| {label} | {true:+.3f} | "
+            + " | ".join(f"{x:+.3f}" for x in values)
+            + f" | {mean:+.3f} | {std:.3f} | {std / abs(true):.1%} "
+            + f"| {(mean - true) / abs(true):+.1%} |"
+        )
+    kappa, beta = rows["κ"][0], rows["β"][0]
+    corr = float(np.corrcoef(kappa, beta)[0, 1])
+    lines += [
+        "",
+        f"Corrélation entre seeds de κ et β : {corr:+.2f}. La marge vaut α + κ − αγβ : elle est "
+        "plus stable que κ et β seulement si leurs écarts se compensent (κ et β corrélés "
+        "positivement, dans le rapport αγ).",
+        "",
+    ]
+    return lines
 
 
 def variance_section(runs: list[str]) -> list[str]:
