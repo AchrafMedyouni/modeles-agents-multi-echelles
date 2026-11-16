@@ -44,11 +44,13 @@ Références (PDF dans `docs/`) :
 - Dataset Telefonica (Gutiérrez-Roig et al. 2019) : 458 traders, 1966 jours de cotation (2000–2007), activité quotidienne. On garde 246 traders significatifs, dont 147 fondamentalistes / mean-reverters et 99 suiveurs de tendance.
 - Prix Telefonica quotidiens.
 - Chemin des données brutes : `data/raw/` (**ne jamais modifier**). Le prétraitement écrit dans `data/processed/`.
-- **Point ouvert à trancher avant de coder l'entraînement réel** : ce qui joue le rôle de « particules ».
-  - La méthode a besoin d'une distribution d'états observée à plusieurs instants.
-  - Une seule trajectoire de prix ne suffit pas, et V n'est pas observé.
-  - Pistes : positions/signaux des traders comme particules, fenêtres glissantes, ou plusieurs actifs.
-  - Demander à l'utilisateur avant de choisir.
+- **Particules pour l'entraînement réel : décision prise le 2026-11-16** (premier essai, actions du S&P 500, `scripts/download_sp500.py`) :
+  - une action = un actif ; on retire le facteur de marché et on normalise chaque rendement par la volatilité récente ;
+  - unité de temps = horizon H des suiveurs de tendance (60 jours), donc α = 1 ; σ ≈ 1 pour une marche aléatoire ;
+  - V (non observé) = moyenne mobile exponentielle du prix sur L = 504 jours ; le drift de δ perd alors λδ avec λ = H / L (paramètre fixé `lam`) ;
+  - particules = **relaxations conditionnelles** : couples (actif, date de départ) tirés avec un poids gaussien sur l'état initial (δ élevé, ou M fort), suivis à 5, 10, 20, 60, 120, 180 jours ;
+  - toujours comparer à deux témoins passés par la même chaîne : prix simulés (paramètres connus) et placebo (rendements permutés dans le temps).
+- Telefonica (traders individuels) : pas encore traité ; même question à reposer à l'utilisateur.
 
 ## Structure du dépôt
 Package installable en « src layout » (`pip install -e ".[dev]"`), nom : `pinn_chiarella`.
@@ -61,9 +63,10 @@ src/pinn_chiarella/
   models.py           réseaux (PDF net, MLP terme manquant), paramètres entraînables
   losses.py           résidu Fokker-Planck, loss KL données
   train.py            boucle d'entraînement, lecture d'une config
-  data.py             chargement/prétraitement (synthétique, Telefonica) -> snapshots
+  data.py             jeux de données en snapshots : génération synthétique, sauvegarde, rechargement
   plotting.py         figures standard
   sweeps.py           séries de runs : variations d'une config de base, résumé
+  prices.py           des prix aux particules : normalisation, état (δ, M), relaxations conditionnelles
 scripts/              points d'entrée en ligne de commande, fins (la logique vit dans le package)
 configs/*.yaml        une config par expérience (vrais params si synthétique, τ, lr, itérations, seed)
 configs/sweeps/*.yaml un sweep = une config de base + les champs à faire varier (grille ou liste), seeds
@@ -96,6 +99,9 @@ python scripts/summarize.py pinn_params pinn_nn             # écrit experiments
 python scripts/sweep.py --config configs/sweeps/tau.yaml --jobs 4   # série de runs (4 en parallèle max sur ce Mac)
 python scripts/summarize_sweeps.py tau kappa_sigma          # écrit experiments/summary_sweeps.md
 python scripts/plot_density.py --run instable/tout_inconnu --synth-config configs/synth_instable.yaml --times 4 10   # densité PINN vs Monte-Carlo
+python scripts/download_sp500.py                             # prix du S&P 500 -> data/raw/ (153 Mo)
+python scripts/make_relaxation.py --config configs/relax_sp500_delta.yaml   # particules -> data/processed/
+python scripts/plot_relaxation.py --data relax_sp500_delta relax_placebo_delta --out experiments/relaxation/moyennes_delta.png
 python scripts/plot_coverage.py --config configs/synth_chiarella_cubic.yaml --out experiments/etendue.png          # étendue de δ(t) des données
 pytest -q
 ```

@@ -22,6 +22,8 @@ python scripts/train.py --config configs/pinn_params.yaml             # entraîn
 python scripts/summarize.py pinn_params pinn_nn                          # experiments/summary.md
 python scripts/sweep.py --config configs/sweeps/tau.yaml --jobs 4       # série de runs (sweep)
 python scripts/summarize_sweeps.py tau                                   # experiments/summary_sweeps.md
+python scripts/download_sp500.py                                         # prix réels (S&P 500) -> data/raw/
+python scripts/make_relaxation.py --config configs/relax_sp500_delta.yaml   # prix -> particules
 pytest -q                                                                # tests
 ruff check . && ruff format .                                            # lint et formatage
 ```
