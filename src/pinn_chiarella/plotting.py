@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-from pinn_chiarella.data import SyntheticDataset  # noqa: E402
+from pinn_chiarella.data import SnapshotDataset  # noqa: E402
 from pinn_chiarella.models import ChiarellaPINN  # noqa: E402
 
 SURFACE = "#fcfcfb"
@@ -50,8 +50,10 @@ STYLE = {
 }
 
 
-def plot_synthetic_check(dataset: SyntheticDataset, path: Path, n_paths: int = 40) -> None:
-    """Figure de contrôle d'un jeu synthétique.
+def plot_synthetic_check(
+    dataset: SnapshotDataset, path: Path, n_paths: int = 40, title: str | None = None
+) -> None:
+    """Figure de contrôle d'un jeu de données (synthétique, ou réel avec `title`).
 
     À gauche : quelques trajectoires de δ et de M, leur moyenne empirique et les instants
     observés. À droite : histogramme de δ à chaque instant observé (même axe horizontal).
@@ -106,10 +108,14 @@ def plot_synthetic_check(dataset: SyntheticDataset, path: Path, n_paths: int = 4
         hist_axes[0].set_title("Histogrammes de δ aux instants observés")
         hist_axes[-1].set_xlabel("δ = P − V   (trait foncé : moyenne)")
 
+        if title is None:
+            title = (
+                f"Données synthétiques Chiarella — κ = {p['kappa']:g}, κ₃ = {p['kappa3']:g}, "
+                f"β = {p['beta']:g}, σ = {p['sigma']:g}, α = {p['alpha']:g}, γ = {p['gamma']:g} ; "
+                f"N = {paths.shape[1]}, dt = {dataset.dt:g}, seed = {dataset.seed}"
+            )
         fig.suptitle(
-            f"Données synthétiques Chiarella — κ = {p['kappa']:g}, κ₃ = {p['kappa3']:g}, "
-            f"β = {p['beta']:g}, σ = {p['sigma']:g}, α = {p['alpha']:g}, γ = {p['gamma']:g} ; "
-            f"N = {paths.shape[1]}, dt = {dataset.dt:g}, seed = {dataset.seed}",
+            title,
             fontsize=10,
             x=0.01,
             ha="left",
@@ -139,13 +145,16 @@ def plot_parameter_convergence(log: dict[str, Any], path: Path) -> None:
         axes = axes[0]
         for ax, name in zip(axes, names, strict=False):
             values = np.array([r[name] for r in history])
-            true = log["true"][name]
-            ax.axhline(true, color=INK_SECONDARY, lw=1.2, ls=(0, (4, 3)), label="vraie valeur")
+            true = log["true"].get(name)
+            label = PARAM_LABELS.get(name, name)
+            if true is None:
+                ax.axhline(0.0, color=GRID, lw=1)
+                ax.set_title(f"{label} : {values[-1]:.3f}")
+            else:
+                ax.axhline(true, color=INK_SECONDARY, lw=1.2, ls=(0, (4, 3)), label="vraie valeur")
+                err = (values[-1] - true) / true
+                ax.set_title(f"{label} : {values[-1]:.3f} (vrai {true:g}, {err:+.0%})")
             ax.plot(its, values, color=BLUE, lw=2, label="apprise")
-            err = (values[-1] - true) / true
-            ax.set_title(
-                f"{PARAM_LABELS.get(name, name)} : {values[-1]:.3f} (vrai {true:g}, {err:+.0%})"
-            )
             ax.set_xlabel("itération")
             ax.grid(axis="y", color=GRID, lw=0.6)
         axes[0].legend(frameon=False, fontsize=8, loc="center right")
@@ -199,7 +208,11 @@ def plot_learned_demand(log: dict[str, Any], path: Path) -> None:
         fig, ax = plt.subplots(figsize=(7, 4.4), layout="constrained")
         ax.axvspan(d_lo, d_hi, color=BAND, zorder=0)
         ax.axhline(0.0, color=GRID, lw=1, zorder=1)
-        ax.plot(delta, demand["true"], color=INK_SECONDARY, lw=1.5, ls=(0, (4, 3)), label="vraie f")
+        known = demand["true"] is not None
+        if known:
+            ax.plot(
+                delta, demand["true"], color=INK_SECONDARY, lw=1.5, ls=(0, (4, 3)), label="vraie f"
+            )
         ax.plot(delta, demand["learned"], color=BLUE, lw=2, label="f apprise")
         ax.text(
             0.5 * (d_lo + d_hi),
@@ -213,17 +226,18 @@ def plot_learned_demand(log: dict[str, Any], path: Path) -> None:
         )
         ax.set_xlabel("δ = P − V")
         ax.set_ylabel("f(δ)")
-        ax.set_title("Demande des fondamentalistes : apprise et vraie")
-        ax.text(
-            0.5 * (d_lo + d_hi),
-            0.97,
-            f"RMSE dans la zone : {demand['rmse_data_range']:.3f}",
-            transform=ax.get_xaxis_transform(),
-            ha="center",
-            va="top",
-            fontsize=8,
-            color=INK_SECONDARY,
-        )
+        ax.set_title("Demande des fondamentalistes" + (" : apprise et vraie" if known else ""))
+        if known:
+            ax.text(
+                0.5 * (d_lo + d_hi),
+                0.97,
+                f"RMSE dans la zone : {demand['rmse_data_range']:.3f}",
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="top",
+                fontsize=8,
+                color=INK_SECONDARY,
+            )
         ax.legend(frameon=False, loc="upper right")
         path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(path, dpi=150)
@@ -260,7 +274,7 @@ def density_marginals(
     return d_np, marg_d, m_np, marg_m, float(np.trapezoid(marg_d, d_np))
 
 
-def plot_density_check(model: ChiarellaPINN, dataset: SyntheticDataset, path: Path) -> None:
+def plot_density_check(model: ChiarellaPINN, dataset: SnapshotDataset, path: Path) -> None:
     """Densité PINN contre histogramme Monte-Carlo à l'instant non observé t_test.
 
     Marginales en δ et en M : la densité PINN est intégrée sur l'autre variable.
@@ -358,7 +372,7 @@ def plot_sweep_demand(logs: list[dict[str, Any]], path: Path) -> None:
         plt.close(fig)
 
 
-def plot_delta_extent(datasets: dict[str, SyntheticDataset], path: Path) -> None:
+def plot_delta_extent(datasets: dict[str, SnapshotDataset], path: Path) -> None:
     """Étendue de δ (percentiles 1 à 99) en fonction du temps, pour plusieurs jeux simulés.
 
     Montre combien de temps les données occupent les grandes valeurs de |δ|. Les points
@@ -446,6 +460,41 @@ def plot_density_times(
         axes[0, 0].legend(frameon=False, fontsize=8, loc="upper left")
         fig.suptitle(
             "Densité PINN et Monte-Carlo indépendant (particules de test)",
+            fontsize=10,
+            x=0.01,
+            ha="left",
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=150)
+        plt.close(fig)
+
+
+def plot_relaxation_means(datasets: dict[str, SnapshotDataset], path: Path) -> None:
+    """Moyenne de δ et de M au cours de la relaxation, pour plusieurs jeux (réel, placebo…).
+
+    Lecture sans modèle de ce que le PINN aura à expliquer : si les courbes du jeu réel et du
+    placebo se confondent, les données ne contiennent pas de signal au-delà de la moyenne
+    mobile. La bande est ± 2 erreurs standard, calculées comme si les particules étaient
+    indépendantes (elles ne le sont pas tout à fait : fenêtres chevauchantes).
+    """
+    colors = (BLUE, ORANGE, "#1baf7a", "#eda100")
+    with plt.rc_context(STYLE):
+        fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), layout="constrained")
+        for ax, col, name in zip(axes, (0, 1), ("δ = P − V", "M"), strict=True):
+            ax.axhline(0.0, color=GRID, lw=1, zorder=0)
+            for (label, data), color in zip(datasets.items(), colors, strict=False):
+                values = data.paths[:, :, col]
+                mean = values.mean(axis=1)
+                err = 2 * values.std(axis=1) / np.sqrt(values.shape[1])
+                ax.fill_between(data.t_paths, mean - err, mean + err, color=color, alpha=0.2, lw=0)
+                ax.plot(data.t_paths, mean, color=color, lw=2, label=label)
+            ax.set_xlabel("temps depuis le départ (unités de H)")
+            ax.set_ylabel(f"moyenne de {name}")
+        axes[0].set_title("Retour de δ vers 0")
+        axes[1].set_title("Évolution de la tendance M")
+        axes[0].legend(frameon=False, fontsize=8, loc="upper right")
+        fig.suptitle(
+            "Relaxation moyenne des particules (bande : ± 2 erreurs standard)",
             fontsize=10,
             x=0.01,
             ha="left",

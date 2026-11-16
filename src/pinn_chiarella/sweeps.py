@@ -161,8 +161,9 @@ def load_sweep_logs(sweep_dir: Path) -> list[dict[str, Any]]:
 
 
 def relative_errors(log: dict[str, Any]) -> dict[str, float]:
-    """Erreur relative (appris − vrai) / vrai de chaque paramètre entraînable."""
-    return {k: (v - log["true"][k]) / log["true"][k] for k, v in log["final"].items()}
+    """Erreur relative (appris − vrai) / vrai des paramètres dont la vraie valeur est connue."""
+    true = log["true"]
+    return {k: (v - true[k]) / true[k] for k, v in log["final"].items() if true.get(k)}
 
 
 def beta_demand_correlation(logs: list[dict[str, Any]]) -> tuple[float, int]:

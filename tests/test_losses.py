@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from pinn_chiarella.data import generate_synthetic, save_synthetic
+from pinn_chiarella.data import generate_synthetic, save_dataset
 from pinn_chiarella.losses import fokker_planck_residual
 from pinn_chiarella.sde import ChiarellaParams, drift, simulate
 from pinn_chiarella.train import train
@@ -89,7 +89,7 @@ def test_200_iterations_font_decroitre_la_loss(tmp_path):
         "simulation": dict(n_samples=500, n_test=10, dt=5e-3, t_obs=[0.0, 0.5, 1.0], t_test=0.75),
     }
     data_path = tmp_path / "synth.npz"
-    save_synthetic(generate_synthetic(synth), data_path)
+    save_dataset(generate_synthetic(synth), data_path)
     config = {
         "seed": 0,
         "device": "cpu",

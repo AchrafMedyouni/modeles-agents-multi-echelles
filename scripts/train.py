@@ -42,7 +42,10 @@ def main() -> None:
     log = result.log
     print(f"Terminé en {log['duration_s']:.0f} s — sorties dans {out_dir}")
     for name, value in log["final"].items():
-        print(f"  {name:<6} appris {value:.4f}   vrai {log['true'][name]:g}")
+        true = log["true"].get(name)
+        print(
+            f"  {name:<6} appris {value:+.4f}" + (f"   vrai {true:g}" if true is not None else "")
+        )
     masses = "  ".join(f"{m:.3f}" for m in log["final_mass"])
     print(f"  masse de p̃ aux instants observés (cible 1) : {masses}")
 

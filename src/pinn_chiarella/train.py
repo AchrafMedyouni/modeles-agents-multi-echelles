@@ -17,7 +17,7 @@ import numpy as np
 import torch
 import yaml
 
-from pinn_chiarella.data import SyntheticDataset, load_synthetic
+from pinn_chiarella.data import SnapshotDataset, load_dataset
 from pinn_chiarella.losses import LOG_EPS, data_loss, pde_loss, sample_uniform
 from pinn_chiarella.models import ChiarellaPINN, build_model
 from pinn_chiarella.sde import fundamental_demand
@@ -39,7 +39,7 @@ class TrainResult:
 
     model: ChiarellaPINN
     log: dict[str, Any]
-    dataset: SyntheticDataset
+    dataset: SnapshotDataset
     out_dir: Path
 
 
@@ -56,33 +56,41 @@ def data_domain(snapshots: np.ndarray, margin: float) -> tuple[np.ndarray, np.nd
     return points.min(axis=0) - margin, points.max(axis=0) + margin
 
 
-def demand_profile(model: ChiarellaPINN, dataset: SyntheticDataset, n: int = 200) -> dict[str, Any]:
-    """Demande des fondamentalistes apprise et vraie sur une grille couvrant le domaine de δ.
+def demand_profile(model: ChiarellaPINN, dataset: SnapshotDataset, n: int = 200) -> dict[str, Any]:
+    """Demande des fondamentalistes apprise (et vraie si connue) sur une grille du domaine de δ.
 
-    Renvoie la grille, f apprise, f vraie, la zone couverte par les données (percentiles
-    1 et 99 de δ) et, dans cette zone, l'erreur quadratique moyenne et le gain de f apprise
-    (projection sur la vraie f : ⟨f, f_vraie⟩ / ⟨f_vraie, f_vraie⟩ ; 1 si le rappel est
-    retrouvé, < 1 s'il est sous-estimé).
+    Renvoie la grille, f apprise, la zone couverte par les données (percentiles 1 et 99 de δ)
+    et, si les vrais paramètres sont connus, la vraie f, l'erreur quadratique moyenne dans la
+    zone et le gain de f apprise (projection sur la vraie f : ⟨f, f_vraie⟩ / ⟨f_vraie, f_vraie⟩ ;
+    1 si le rappel est retrouvé, < 1 s'il est sous-estimé).
     """
     density = model.density
     grid = torch.linspace(float(density.lo[0]), float(density.hi[0]), n, device=density.lo.device)
     with torch.no_grad():
         learned = model.demand(grid.unsqueeze(1)).squeeze(1).cpu().numpy()
     grid_np = grid.cpu().numpy()
-    true = fundamental_demand(grid_np, dataset.true_params["kappa"], dataset.true_params["kappa3"])
     d_lo, d_hi = np.percentile(dataset.snapshots[:, :, 0], [1, 99])
-    inside = (grid_np >= d_lo) & (grid_np <= d_hi)
-    return {
+    profile: dict[str, Any] = {
         "delta": grid_np.tolist(),
         "learned": learned.tolist(),
-        "true": true.tolist(),
+        "true": None,
         "data_range": [float(d_lo), float(d_hi)],
-        "rmse_data_range": float(np.sqrt(np.mean((learned - true)[inside] ** 2))),
-        "gain_data_range": float(np.sum((learned * true)[inside]) / np.sum(true[inside] ** 2)),
+        "rmse_data_range": None,
+        "gain_data_range": None,
     }
+    truth = dataset.true_params
+    if "kappa" in truth:
+        true = fundamental_demand(grid_np, truth["kappa"], truth.get("kappa3", 0.0))
+        inside = (grid_np >= d_lo) & (grid_np <= d_hi)
+        profile["true"] = true.tolist()
+        profile["rmse_data_range"] = float(np.sqrt(np.mean((learned - true)[inside] ** 2)))
+        profile["gain_data_range"] = float(
+            np.sum((learned * true)[inside]) / np.sum(true[inside] ** 2)
+        )
+    return profile
 
 
-def test_nll(model: ChiarellaPINN, dataset: SyntheticDataset, device: torch.device) -> float:
+def test_nll(model: ChiarellaPINN, dataset: SnapshotDataset, device: torch.device) -> float:
     """Log-vraisemblance négative moyenne du snapshot de test (instant non observé) sous p̃.
 
     Plus elle est basse, mieux la densité apprise prédit l'instant non observé. Elle ne se
@@ -106,7 +114,7 @@ def train(
 
     Arguments :
         config : config de l'expérience (sections `model` et `training`, `seed`, `device`).
-        data_path : fichier .npz écrit par scripts/make_synthetic.py.
+        data_path : fichier .npz écrit par scripts/make_synthetic.py ou make_relaxation.py.
         out_dir : dossier de sortie (créé si besoin).
         iterations : remplace `training.iterations` (runs courts, tests).
         verbose : affiche l'avancement toutes les 1000 itérations.
@@ -118,7 +126,7 @@ def train(
     np.random.seed(seed)
     device = resolve_device(config.get("device", "cpu"))
 
-    dataset = load_synthetic(data_path)
+    dataset = load_dataset(data_path)
     lo_np, hi_np = data_domain(dataset.snapshots, float(cfg_model.get("margin", 0.5)))
     lo = torch.tensor(lo_np, dtype=torch.float32, device=device)
     hi = torch.tensor(hi_np, dtype=torch.float32, device=device)
@@ -126,6 +134,12 @@ def train(
     t_obs = torch.tensor(dataset.t_obs, dtype=torch.float32, device=device)
     t_max = float(dataset.t_obs.max())
 
+    lam = float(cfg_model["fixed"].get("lam", 0.0))
+    if not np.isclose(lam, dataset.value_rate, rtol=1e-3, atol=1e-9):
+        raise ValueError(
+            f"model.fixed.lam = {lam:g} ne correspond pas au taux de la moyenne mobile V des "
+            f"données ({dataset.value_rate:g})."
+        )
     model = build_model(cfg_model, lo, hi, t_max).to(device)
     n_iter = int(cfg_train["iterations"] if iterations is None else iterations)
     tau = float(cfg_train["tau"])
@@ -150,7 +164,7 @@ def train(
         "n_samples": int(dataset.snapshots.shape[1]),
         "iterations": n_iter,
         "tau": tau,
-        "true": {name: dataset.true_params[name] for name in initial},
+        "true": {name: dataset.true_params.get(name) for name in initial},
         "initial": initial,
         "fixed": model.params.fixed,
         "domain": {"lo": lo_np.tolist(), "hi": hi_np.tolist(), "t_max": t_max},
@@ -203,7 +217,7 @@ def _write_log(log: dict[str, Any], out_dir: Path) -> None:
     (out_dir / "log.json").write_text(json.dumps(log, indent=1), encoding="utf-8")
 
 
-def load_run(out_dir: Path, root: Path) -> tuple[ChiarellaPINN, SyntheticDataset]:
+def load_run(out_dir: Path, root: Path) -> tuple[ChiarellaPINN, SnapshotDataset]:
     """Recharge le modèle entraîné et les données d'un run terminé.
 
     Arguments :
@@ -211,7 +225,7 @@ def load_run(out_dir: Path, root: Path) -> tuple[ChiarellaPINN, SyntheticDataset
         root : racine du dépôt (le champ `data` de la config lui est relatif).
     """
     config = yaml.safe_load((out_dir / "config.yaml").read_text(encoding="utf-8"))
-    dataset = load_synthetic(root / config["data"])
+    dataset = load_dataset(root / config["data"])
     lo, hi = data_domain(dataset.snapshots, float(config["model"].get("margin", 0.5)))
     model = build_model(
         config["model"],

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import torch
@@ -12,6 +12,8 @@ from torch import nn
 from pinn_chiarella.sde import drift_from_demand, fundamental_demand
 
 # Paramètres dont le modèle a besoin, selon la forme de la demande des fondamentalistes.
+# Paramètre fixé optionnel : taux λ de la moyenne mobile servant de valeur fondamentale V.
+OPTIONAL_PARAMS = {"lam"}
 REQUIRED_PARAMS = {
     "linear": {"kappa", "kappa3", "beta", "sigma", "alpha", "gamma"},
     "nn": {"beta", "sigma", "alpha", "gamma"},
@@ -110,37 +112,56 @@ class DemandNet(nn.Module):
 
 
 class PhysicalParams(nn.Module):
-    """Paramètres physiques du modèle : entraînables (en log, donc positifs) ou fixés.
+    """Paramètres physiques du modèle : entraînables ou fixés.
+
+    Par défaut, un paramètre entraînable est paramétré en log, donc positif. Les paramètres
+    listés dans `signed` sont entraînés directement et peuvent changer de signe (utile sur
+    données réelles, où le signe de κ ou β n'est pas connu d'avance).
 
     Arguments :
-        trainable : valeurs initiales (> 0) des paramètres inconnus.
+        trainable : valeurs initiales des paramètres inconnus (> 0 sauf pour `signed`).
         fixed : valeurs des paramètres supposés connus.
+        signed : noms des paramètres entraînables sans contrainte de signe.
     """
 
-    def __init__(self, trainable: Mapping[str, float], fixed: Mapping[str, float]) -> None:
+    def __init__(
+        self,
+        trainable: Mapping[str, float],
+        fixed: Mapping[str, float],
+        signed: Sequence[str] = (),
+    ) -> None:
         super().__init__()
         common = set(trainable) & set(fixed)
         if common:
             raise ValueError(f"Paramètres à la fois entraînables et fixés : {sorted(common)}")
-        if any(v <= 0 for v in trainable.values()):
-            raise ValueError("Les valeurs initiales des paramètres entraînables doivent être > 0.")
+        if set(signed) - set(trainable):
+            raise ValueError("`signed` ne peut contenir que des paramètres entraînables.")
+        positive = {name: v for name, v in trainable.items() if name not in signed}
+        if any(v <= 0 for v in positive.values()):
+            raise ValueError("Les valeurs initiales des paramètres en log doivent être > 0.")
         self.log_values = nn.ParameterDict(
-            {name: nn.Parameter(torch.tensor(math.log(v))) for name, v in trainable.items()}
+            {name: nn.Parameter(torch.tensor(math.log(v))) for name, v in positive.items()}
         )
+        self.raw_values = nn.ParameterDict(
+            {name: nn.Parameter(torch.tensor(float(trainable[name]))) for name in signed}
+        )
+        self.order = list(trainable)
         self.fixed = {name: float(v) for name, v in fixed.items()}
 
     def __getitem__(self, name: str) -> torch.Tensor | float:
         if name in self.log_values:
             return torch.exp(self.log_values[name])
+        if name in self.raw_values:
+            return self.raw_values[name]
         return self.fixed[name]
 
     def names(self) -> set[str]:
         """Noms de tous les paramètres (entraînables et fixés)."""
-        return set(self.log_values) | set(self.fixed)
+        return set(self.order) | set(self.fixed)
 
     def trainable_values(self) -> dict[str, float]:
         """Valeurs courantes des paramètres entraînables."""
-        return {name: math.exp(v.item()) for name, v in self.log_values.items()}
+        return {name: float(self[name].detach()) for name in self.order}
 
 
 class ChiarellaPINN(nn.Module):
@@ -165,11 +186,17 @@ class ChiarellaPINN(nn.Module):
         return fundamental_demand(delta, self.params["kappa"], self.params["kappa3"])
 
     def drift(self, delta: torch.Tensor, m: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Drift (a_δ, a_M) de l'état, avec les paramètres courants."""
+        """Drift (a_δ, a_M) de l'état, avec les paramètres courants.
+
+        Si V est une moyenne mobile du prix de taux λ (paramètre fixé `lam`), dV = λ(P − V)dt :
+        δ = P − V perd λδ dt en plus du drift du prix, tandis que M, qui suit dP, est inchangé.
+        Avec λ = 0 (V constant), c'est exactement le drift de sde.py.
+        """
         p = self.params
-        return drift_from_demand(
+        a_delta, a_m = drift_from_demand(
             self.demand(delta), m, beta=p["beta"], alpha=p["alpha"], gamma=p["gamma"]
         )
+        return a_delta - p.fixed.get("lam", 0.0) * delta, a_m
 
 
 def build_model(
@@ -178,15 +205,18 @@ def build_model(
     """Construit le modèle décrit par la section `model` d'une config.
 
     Arguments :
-        model_config : section `model` (fundamental, trainable, fixed, density_net, demand_net).
+        model_config : section `model` (fundamental, trainable, fixed, signed, density_net,
+            demand_net).
         lo, hi : bornes (2,) du domaine en (δ, M).
         t_max : dernier instant du domaine temporel.
     """
     kind = model_config["fundamental"]
     if kind not in REQUIRED_PARAMS:
         raise ValueError(f"model.fundamental doit valoir 'linear' ou 'nn', pas {kind!r}.")
-    params = PhysicalParams(model_config["trainable"], model_config["fixed"])
-    if params.names() != REQUIRED_PARAMS[kind]:
+    params = PhysicalParams(
+        model_config["trainable"], model_config["fixed"], model_config.get("signed", ())
+    )
+    if params.names() - OPTIONAL_PARAMS != REQUIRED_PARAMS[kind]:
         raise ValueError(
             f"Paramètres attendus pour fundamental={kind!r} : {sorted(REQUIRED_PARAMS[kind])}, "
             f"reçus : {sorted(params.names())}."

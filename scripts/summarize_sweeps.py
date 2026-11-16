@@ -21,9 +21,11 @@ PARAMS = {"kappa": "κ", "kappa3": "κ₃", "beta": "β", "sigma": "σ"}
 DEMAND_SWEEPS = {"terme_manquant", "couverture", "couverture_precoce"}
 
 
-def relative_rmse(log: dict) -> float:
+def relative_rmse(log: dict) -> float | None:
     """RMSE de f dans la zone couverte, rapportée à la moyenne quadratique de la vraie f."""
     demand = log["demand"]
+    if demand["true"] is None:
+        return None
     delta, true = np.array(demand["delta"]), np.array(demand["true"])
     d_lo, d_hi = demand["data_range"]
     inside = (delta >= d_lo) & (delta <= d_hi)
@@ -33,7 +35,7 @@ def relative_rmse(log: dict) -> float:
 def run_table(logs: list[dict]) -> list[str]:
     """Tableau Markdown : une ligne par run."""
     names = [p for p in PARAMS if any(p in log["final"] for log in logs)]
-    both = all({"kappa", "sigma"} <= log["final"].keys() for log in logs)
+    both = all({"kappa", "sigma"} <= relative_errors(log).keys() for log in logs)
     header = ["run", *(f"{PARAMS[p]} (erreur)" for p in names)]
     header += ["σ²/(2κ)"] if both else []
     header += ["RMSE f", "RMSE f relative", "gain f", "zone δ", "masse p̃", "NLL test", "L_pde"]
@@ -42,8 +44,10 @@ def run_table(logs: list[dict]) -> list[str]:
         err = relative_errors(log)
         row = [log["run"]]
         for p in names:
-            if p in log["final"]:
+            if p in err:
                 row.append(f"{log['final'][p]:.3f} ({err[p]:+.1%})")
+            elif p in log["final"]:
+                row.append(f"{log['final'][p]:+.3f}")
             elif p in log["fixed"]:
                 row.append(f"fixé à {log['fixed'][p]:g}")
             else:
@@ -56,10 +60,11 @@ def run_table(logs: list[dict]) -> list[str]:
         l_pde = np.mean([r["L_pde"] for r in log["history"][-10:]])
         # La masse fluctue d'une itération à l'autre : moyenne sur les derniers enregistrements.
         mass = np.mean([r["mass"] for r in log["history"][-10:]], axis=0)
+        known = demand["true"] is not None
         row += [
-            f"{demand['rmse_data_range']:.3f}",
-            f"{relative_rmse(log):.1%}",
-            f"{demand['gain_data_range']:.3f}",
+            f"{demand['rmse_data_range']:.3f}" if known else "—",
+            f"{relative_rmse(log):.1%}" if known else "—",
+            f"{demand['gain_data_range']:.3f}" if known else "—",
             f"[{demand['data_range'][0]:.2f}, {demand['data_range'][1]:.2f}]",
             f"{mass.min():.3f} à {mass.max():.3f}",
             f"{log['test_nll']:.3f}",

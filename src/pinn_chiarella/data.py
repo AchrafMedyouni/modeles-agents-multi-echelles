@@ -1,4 +1,4 @@
-"""Chargement et prétraitement des données (synthétiques et Telefonica) en snapshots."""
+"""Jeux de données en snapshots : génération synthétique, sauvegarde et rechargement."""
 
 from __future__ import annotations
 
@@ -22,21 +22,26 @@ PATH_RESOLUTION = 0.01
 
 
 @dataclass(frozen=True)
-class SyntheticDataset:
-    """Jeu de données synthétique : nuages de particules observés à quelques instants.
+class SnapshotDataset:
+    """Jeu de données : nuages de particules (δ, M) observés à quelques instants.
+
+    Synthétique (simulé par sde.py, vrais paramètres connus) ou réel (construit à partir de
+    prix par prices.py, sans vrais paramètres).
 
     Attributs :
         snapshots : tableau (len(t_obs), N, 2), état (δ, M) aux instants observés.
         t_obs : instants observés.
         test_snapshot : tableau (n_test, 2), état à t_test (simulation indépendante).
         t_test : instant non observé, réservé à la validation.
-        true_params : vrais paramètres du modèle.
+        true_params : vrais paramètres du modèle (vide pour des données réelles).
         seed : graine utilisée.
         dt : pas de temps de la simulation.
         paths : tableau (len(t_paths), N, 2), trajectoires des mêmes particules que
             `snapshots`, sur une grille fine (figure de contrôle uniquement ; absent d'un
             jeu rechargé depuis le disque).
         t_paths : instants de `paths`.
+        value_rate : taux λ de la moyenne mobile qui sert de valeur fondamentale V
+            (0 si V est constant, cas des jeux synthétiques de sde.py).
     """
 
     snapshots: np.ndarray
@@ -48,6 +53,7 @@ class SyntheticDataset:
     dt: float
     paths: np.ndarray | None = None
     t_paths: np.ndarray | None = None
+    value_rate: float = 0.0
 
 
 def simulate_test_particles(config: dict[str, Any], times: Sequence[float]) -> np.ndarray:
@@ -67,7 +73,7 @@ def simulate_test_particles(config: dict[str, Any], times: Sequence[float]) -> n
     return simulate(params, x0_test, times, float(sim["dt"]), rng_test)
 
 
-def generate_synthetic(config: dict[str, Any]) -> SyntheticDataset:
+def generate_synthetic(config: dict[str, Any]) -> SnapshotDataset:
     """Simule le jeu de données synthétique décrit par une config (voir configs/).
 
     Les snapshots d'entraînement et le snapshot de test viennent de deux simulations
@@ -90,7 +96,7 @@ def generate_synthetic(config: dict[str, Any]) -> SyntheticDataset:
 
     test_snapshot = simulate_test_particles(config, [t_test])[0]
 
-    return SyntheticDataset(
+    return SnapshotDataset(
         snapshots=paths[np.searchsorted(path_steps, obs_steps)],
         t_obs=t_obs,
         test_snapshot=test_snapshot,
@@ -103,9 +109,15 @@ def generate_synthetic(config: dict[str, Any]) -> SyntheticDataset:
     )
 
 
-def save_synthetic(dataset: SyntheticDataset, path: Path) -> None:
-    """Sauvegarde le jeu de données en .npz (sans les trajectoires de contrôle)."""
+def save_dataset(dataset: SnapshotDataset, path: Path, with_paths: bool = False) -> None:
+    """Sauvegarde le jeu de données en .npz.
+
+    Les trajectoires de contrôle ne sont écrites que si `with_paths` est vrai.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
+    extra = {}
+    if with_paths and dataset.paths is not None:
+        extra = {"paths": dataset.paths, "t_paths": dataset.t_paths}
     np.savez_compressed(
         path,
         snapshots=dataset.snapshots,
@@ -114,14 +126,16 @@ def save_synthetic(dataset: SyntheticDataset, path: Path) -> None:
         t_test=dataset.t_test,
         seed=dataset.seed,
         dt=dataset.dt,
+        value_rate=dataset.value_rate,
+        **extra,
         **{f"true_{name}": value for name, value in dataset.true_params.items()},
     )
 
 
-def load_synthetic(path: Path) -> SyntheticDataset:
-    """Recharge un jeu de données écrit par `save_synthetic`."""
+def load_dataset(path: Path) -> SnapshotDataset:
+    """Recharge un jeu de données écrit par `save_dataset`."""
     with np.load(path) as npz:
-        return SyntheticDataset(
+        return SnapshotDataset(
             snapshots=npz["snapshots"],
             t_obs=npz["t_obs"],
             test_snapshot=npz["test_snapshot"],
@@ -129,4 +143,7 @@ def load_synthetic(path: Path) -> SyntheticDataset:
             true_params={k[5:]: float(npz[k]) for k in npz.files if k.startswith("true_")},
             seed=int(npz["seed"]),
             dt=float(npz["dt"]),
+            value_rate=float(npz["value_rate"]) if "value_rate" in npz.files else 0.0,
+            paths=npz["paths"] if "paths" in npz.files else None,
+            t_paths=npz["t_paths"] if "t_paths" in npz.files else None,
         )

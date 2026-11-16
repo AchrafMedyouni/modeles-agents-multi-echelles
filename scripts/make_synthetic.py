@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from pinn_chiarella.data import generate_synthetic, save_synthetic
+from pinn_chiarella.data import generate_synthetic, save_dataset
 from pinn_chiarella.plotting import plot_synthetic_check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +33,7 @@ def main() -> None:
 
     npz_path = args.out_dir / f"{args.config.stem}.npz"
     png_path = npz_path.with_suffix(".png")
-    save_synthetic(dataset, npz_path)
+    save_dataset(dataset, npz_path)
     plot_synthetic_check(dataset, png_path)
 
     print(f"Données : {npz_path}  (snapshots {dataset.snapshots.shape})")
