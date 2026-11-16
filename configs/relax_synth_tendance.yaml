@@ -1,0 +1,25 @@
+# Relaxations conditionnelles — validation : prix simulés avec des paramètres connus, même chaîne de traitement.
+# Condition : tendance M initiale forte.
+
+seed: 0
+
+source:
+  kind: simulated
+  n_assets: 300
+  n_days: 8000
+  model: {kappa: 0.5, kappa3: 0.0, beta: 0.6, sigma: 1.0, alpha: 1.0, gamma: 1.0}
+
+preprocessing:
+  trend_horizon_days: 60     # H : horizon des suiveurs de tendance = unité de temps (α = 1)
+  value_days: 504            # L : moyenne mobile qui sert de valeur V (2 ans) ; λ = H / L
+  vol_days: 120              # volatilité mobile utilisée pour normaliser les rendements
+  clip: 8.0                  # écrêtage des rendements normalisés, en écarts-types
+  burn_in_days: 1512         # rodage de V avant le premier départ (3 L)
+
+relaxation:
+  lags_days: [0, 5, 10, 20, 60, 120, 180]   # horizons observés (t = 0 à 3 en unités de H)
+  lag_test_days: 40                         # horizon de test, non observé
+  n_samples: 3000
+  n_test: 10000
+  test_fraction: 0.2                        # part des actifs réservée au test
+  condition: {m_center: 1.5, m_width: 0.5}            # en écarts-types stationnaires
