@@ -1,38 +1,12 @@
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
-
-[project]
-name = "pinn_chiarella"
-version = "0.1.0"
-description = "PINN Fokker-Planck pour l'identification du modèle de Chiarella multi-échelles"
-readme = "README.md"
-requires-python = ">=3.10"
-dependencies = [
-    "torch",
-    "numpy",
-    "scipy",
-    "matplotlib",
-    "pyyaml",
-    "pandas",
-    "pyarrow",
-]
-
-[project.optional-dependencies]
-dev = [
-    "pytest",
-    "ruff",
-]
-
-[tool.setuptools.packages.find]
-where = ["src"]
+# Pas de package à installer : les dépendances sont dans requirements.txt.
+# Ce fichier ne sert qu'à configurer pytest et ruff.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
-src = ["src", "scripts", "tests"]
 extend-exclude = ["reference"]
 
 [tool.ruff.lint]

@@ -19,12 +19,10 @@ htmlcov/
 venv/
 env/
 
-# Données et résultats (se régénèrent : on ne versionne que le code et les configs)
-data/raw/
-data/processed/
-data/synthetic/
-experiments/*
-!experiments/.gitkeep
+# Résultats et anciennes sorties (se régénèrent : on ne versionne que le code)
+resultats/
+data/
+experiments/
 *.pt
 *.npz
 
