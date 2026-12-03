@@ -16,8 +16,8 @@ pip install -r requirements.txt
 
 ```
 python simulation.py                  # les données : figure resultats/donnees.png
-python pinn_minimal.py --iters 500    # run court pour tester (quelques minutes)
-python pinn_minimal.py                # κ, β, σ inconnus (15 000 itérations)
+python pinn_minimal.py --iters 500    # run court pour tester (≈ 2 min)
+python pinn_minimal.py                # κ, β, σ inconnus (15 000 itérations, ≈ 45 min)
 python pinn_minimal.py --fix-sigma    # σ fixé : test de la compensation κ / σ
 pytest -q                             # tests (≈ 45 s)
 ```

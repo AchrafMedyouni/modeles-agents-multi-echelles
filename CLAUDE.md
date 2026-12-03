@@ -55,7 +55,7 @@ resultats/          sorties (non versionnées)
 4. Figures standard : convergence des paramètres vs vraies valeurs ; densité PINN vs Monte-Carlo à un instant non observé.
 5. Signaler explicitement toute paire de paramètres qui se compensent ; proposer d'en fixer un.
 6. Commentaires et docstrings en français. PyTorch, CPU.
-7. Ne pas lancer d'entraînements longs (> 10 min) sans prévenir. Un run complet de 15 000 itérations dure plusieurs dizaines de minutes.
+7. Ne pas lancer d'entraînements longs (> 10 min) sans prévenir. Un run complet de 15 000 itérations dure ≈ 45 min sur ce Mac (≈ 0,18 s par itération).
 8. Rester simple : pas de package, pas de configs YAML, pas d'abstraction que l'étudiant ne pourrait pas expliquer.
 
 ## Commandes
